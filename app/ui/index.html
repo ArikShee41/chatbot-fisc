@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chatbot FISC</title>
+<style>
+  html, body { height: 100%; }
+  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 12px 16px; box-sizing: border-box;
+         background: #f6f7f9; color: #1d2330; display: flex; flex-direction: column; height: 100dvh; }
+  header, .chips, #memoria, form { flex: none; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  p.sub { margin: 0 0 12px; color: #555; font-size: .9rem; }
+  #zona { flex: 1; min-height: 0; position: relative; margin-bottom: 10px; }
+  #log { display: flex; flex-direction: column; gap: 10px; height: 100%; overflow-y: auto; padding: 4px 2px; }
+  #abajo { position: absolute; right: 12px; bottom: 12px; width: 40px; height: 40px; padding: 0; border-radius: 50%;
+           font-size: 1.3rem; line-height: 1; box-shadow: 0 2px 8px rgba(0,0,0,.25); display: none; }
+  .msg { padding: 10px 12px; border-radius: 10px; white-space: pre-wrap; line-height: 1.4; }
+  .yo { align-self: flex-end; background: #1f8a4c; color: #fff; max-width: 80%; }
+  .bot { align-self: flex-start; background: #fff; border: 1px solid #dde1e7; max-width: 92%; }
+  .tipo { font-size: .75rem; font-weight: 600; text-transform: uppercase; color: #6b7280; display: block; margin-bottom: 4px; }
+  details { margin-top: 8px; font-size: .82rem; color: #374151; }
+  details pre { white-space: pre-wrap; background: #f3f4f6; padding: 8px; border-radius: 6px; overflow-x: auto; }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; padding: 10px; font-size: 1rem; border: 1px solid #c4c9d2; border-radius: 8px; }
+  button { padding: 10px 16px; font-size: 1rem; border: 0; border-radius: 8px; background: #1f8a4c; color: #fff; cursor: pointer; }
+  button.sec { background: #e5e9f0; color: #1d2330; padding: 6px 12px; font-size: .85rem; }
+  .chips { display: flex; gap: 6px; margin: 6px 0 10px; overflow-x: auto; padding-bottom: 4px; }
+  .chips button { white-space: nowrap; background: #fff; color: #1f8a4c; border: 1px solid #b6dcc0; padding: 5px 10px; font-size: .82rem; border-radius: 999px; }
+  .opciones { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .opciones button { background: #eaf6ee; color: #17693a; border: 1px solid #b6dcc0; padding: 6px 10px; font-size: .85rem; }
+  #memoria { font-size: .85rem; color: #374151; margin-bottom: 10px; display: none; }
+  #memoria span { display: inline-block; background: #e8f5ec; border: 1px solid #b6dcc0; border-radius: 999px; padding: 2px 8px; margin: 2px 4px 2px 0; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Chatbot académico FISC</h1>
+    <p class="sub">Plan de estudio de la Lic. en Ingeniería de Sistemas y Computación (vigente desde 2025). Pregunta por materias, semestres, prerrequisitos, inscripción, créditos o cómo pagar la matrícula y solicitar servicios.</p>
+  </div>
+  <button class="sec" id="nueva" type="button">Nueva conversación</button>
+</header>
+<div class="chips" id="ejemplos"></div>
+<div id="memoria"><strong>Materias que dijiste haber aprobado:</strong> <span id="lista"></span>
+  <button class="sec" id="olvidar" type="button">Olvidar</button></div>
+<div id="zona">
+  <div id="log" aria-live="polite"></div>
+  <button id="abajo" type="button" aria-label="Ir al mensaje más reciente" title="Ir al mensaje más reciente">↓</button>
+</div>
+<form id="f">
+  <label for="q" style="position:absolute;left:-9999px">Tu pregunta</label>
+  <input id="q" autocomplete="off" placeholder="Ej.: ¿Qué necesito para ver Base de Datos II?" required>
+  <button>Enviar</button>
+</form>
+<script>
+let sesion = crypto.randomUUID();
+const log = document.getElementById('log');
+const EJEMPLOS = ['¿Qué materias hay en tercer año?', '¿Qué prerrequisitos tiene Inteligencia Artificial?',
+  'dame la cadena completa de prerrequisitos de Aprendizaje Automático',
+  'ya aprobé Cálculo I, ¿puedo inscribir Cálculo II?', '¿De qué materias es prerrequisito Estructura de Datos II?',
+  '¿Cuántos créditos tiene el plan?', '¿Cómo pago la matrícula?'];
+
+function burbuja(cls, texto) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls;
+  d.textContent = texto;
+  log.appendChild(d);
+  d.scrollIntoView({behavior: 'smooth', block: cls === 'yo' ? 'end' : 'start'});
+  return d;
+}
+
+async function enviar(texto, mostrar) {
+  burbuja('yo', mostrar || texto);
+  try {
+    const r = await fetch('/chat', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                    body: JSON.stringify({sesion, texto})});
+    if (!r.ok) throw new Error(r.status);
+    pintar(await r.json());
+  } catch (err) {
+    burbuja('bot', 'Error de conexión con el servidor.');
+  }
+  actualizarMemoria();
+}
+
+function pintar(res) {
+  const d = burbuja('bot', '');
+  const t = document.createElement('span');
+  t.className = 'tipo';
+  t.textContent = res.tipo + (res.regla ? ' · regla ' + res.regla : '');
+  d.appendChild(t);
+  d.appendChild(document.createTextNode(res.respuesta));
+  if (res.opciones && res.opciones.length && res.tipo === 'aclaracion') {
+    const caja = document.createElement('div');
+    caja.className = 'opciones';
+    const una = res.opciones.length === 1;
+    if (una) {  // confirmación: sí / no
+      for (const [etq, txt] of [['Sí, esa', 'sí'], ['No', 'no']]) caja.appendChild(boton(etq, txt));
+    } else {
+      for (const o of res.opciones) caja.appendChild(boton(o.nombre, o.nombre));
+    }
+    d.appendChild(caja);
+  }
+  const det = document.createElement('details');
+  const sum = document.createElement('summary');
+  sum.textContent = 'Explicación (¿por qué? / ¿cómo?)';
+  const pre = document.createElement('pre');
+  let como = res.how ? res.how.cypher + '\nParámetros: ' + JSON.stringify(res.how.parametros) +
+                       '\nRegistros: ' + res.how.registros.length : 'sin consulta al grafo';
+  if (res.how && res.how.cadena) como += '\n\nCadena: ' + res.how.cadena.cypher +
+                                         '\nRegistros: ' + res.how.cadena.registros.length;
+  pre.textContent = 'POR QUÉ: ' + res.why + '\n\nCÓMO: ' + como +
+                    '\n\nLatencia (ms): ' + JSON.stringify(res.latencia_ms);
+  det.append(sum, pre);
+  d.appendChild(det);
+}
+
+function boton(etiqueta, texto, mostrar) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = etiqueta;
+  b.addEventListener('click', () => enviar(texto, mostrar));
+  return b;
+}
+
+async function actualizarMemoria() {
+  try {
+    const m = await (await fetch('/sesion/' + sesion)).json();
+    const lista = document.getElementById('lista');
+    lista.replaceChildren();
+    for (const a of m.aprobadas) {
+      const s = document.createElement('span');
+      s.textContent = a.nombre;
+      lista.appendChild(s);
+    }
+    document.getElementById('memoria').style.display = m.aprobadas.length ? 'block' : 'none';
+  } catch (e) { /* la memoria visible es opcional */ }
+}
+
+async function reiniciar() {
+  try { await fetch('/sesion/' + sesion, {method: 'DELETE'}); } catch (e) { /* sin servidor: solo se limpia la pantalla */ }
+  sesion = crypto.randomUUID();
+  log.replaceChildren();
+  actualizarMemoria();
+}
+
+document.getElementById('f').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = document.getElementById('q');
+  const texto = q.value.trim();
+  if (!texto) return;
+  q.value = '';
+  enviar(texto);
+});
+const abajo = document.getElementById('abajo');
+function revisarFlecha() {  // la flecha aparece solo cuando hay mensajes más recientes fuera de vista
+  abajo.style.display = log.scrollHeight - log.scrollTop - log.clientHeight > 60 ? 'block' : 'none';
+}
+log.addEventListener('scroll', revisarFlecha);
+new ResizeObserver(revisarFlecha).observe(log);
+new MutationObserver(() => setTimeout(revisarFlecha, 350)).observe(log, {childList: true, subtree: true});
+abajo.addEventListener('click', () => log.scrollTo({top: log.scrollHeight, behavior: 'smooth'}));
+document.getElementById('nueva').addEventListener('click', reiniciar);
+document.getElementById('olvidar').addEventListener('click', () => enviar('olvida todo lo aprobado'));
+for (const e of EJEMPLOS) document.getElementById('ejemplos').appendChild(boton(e, e));
+</script>
+</body>
+</html>
